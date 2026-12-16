@@ -1,0 +1,21 @@
+# PoE2 trade alert settings. Most people never need to edit this file:
+# add, edit and pause watches in the dashboard (http://127.0.0.1:8765).
+
+league = "Conquerors of Wraeclast"   # trade league, exactly as on the trade site
+base_currency = "chaos"              # prices and targets are in this currency: chaos | exalted | divine
+every = 300                          # seconds between checks of each watch (5 min)
+status = "online"                    # default seller status: online | securable (instant buyout) | any
+desktop_notify = true                # pop-up notifications (macOS, Windows 10/11, Linux with notify-send)
+sound = "Glass"                      # macOS notification sound
+discord_webhook = ""                 # optional: a Discord webhook URL to get alerts on your phone
+contact = ""                         # optional: your email or Discord name; GGG asks shared tools to identify themselves
+
+# Watches are added below by the dashboard. To write one by hand:
+#
+# [[watch]]
+# name = "Headhunter"
+# query = '{"name": "Headhunter", "type": "Heavy Belt"}'   # or: url = "<trade site search URL>"
+# below = 8000            # alert at or under this price
+# near_pct = 10           # also alert on new listings up to 10% above the target
+# floor_drop_pct = 10     # alert when the cheapest listing drops 10%
+# status = "securable"

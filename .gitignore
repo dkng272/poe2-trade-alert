@@ -1,0 +1,12 @@
+# your own watches, saved prices and logs stay on your computer
+watches.toml
+watches.state.json
+watches.history.db
+*.log
+
+# personal / build leftovers
+profile/
+*.zip
+__pycache__/
+.DS_Store
+.claude/

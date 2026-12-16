@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PoE2 Trade Alerts</title>
+<style>
+  /* Design notes: a glance-from-the-second-monitor dashboard. Cool slate stone (PoE2 stash UI), parchment text,
+     unique-item orange for item names in small caps (PoE tooltip nod), green/amber only for price verdicts.
+     One loud element per watch: the verdict (cheapest price vs your target) and its price rail. */
+  @import url("https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700;800&family=Alegreya+Sans+SC:wght@500;700&display=swap");
+  :root {
+    --bg: #14171c; --panel: #1b1f26; --panel2: #242a34; --line: #2f3642; --line2: #3b4350;
+    --text: #ece6da; --muted: #a3abb8; --faint: #7d8696;
+    --unique: #e0954a; --accent: #d9a75a;
+    --buy: #5fd38a; --buy-bg: rgba(95,211,138,.13); --near: #f0b44c; --near-bg: rgba(240,180,76,.13);
+    --red: #ef7b6b; --ninja: #4a8fe8; --own: #c8913a;
+    --sans: "Alegreya Sans", "Segoe UI", system-ui, sans-serif; --sc: "Alegreya Sans SC", "Alegreya Sans", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 400 15px/1.5 var(--sans); font-variant-numeric: tabular-nums lining-nums; }
+  button, input, select { font: inherit; color: inherit; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .num { font-variant-numeric: tabular-nums lining-nums; }
+  .muted { color: var(--muted); }
+
+  /* ---- header */
+  header { position: sticky; top: 0; z-index: 5; background: rgba(20,23,28,.96); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line);
+           display: flex; align-items: center; gap: 22px; padding: 12px 24px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: baseline; gap: 12px; }
+  .brand h1 { margin: 0; font: 700 21px/1 var(--sc); color: var(--text); letter-spacing: .01em; }
+  .brand span { color: var(--muted); font-size: 15px; }
+  .spacer { flex: 1; }
+  .cur { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); }
+  .switch { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 3px; }
+  .switch button { border: 0; background: transparent; padding: 4px 14px; border-radius: 6px; cursor: pointer; color: var(--muted); font-weight: 500; }
+  .switch button.on { background: var(--accent); color: #1f1708; font-weight: 700; }
+  .rate { color: var(--muted); }
+  .rate b { color: var(--text); font-weight: 700; }
+  .usage { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+  .usage i { width: 90px; height: 6px; border-radius: 3px; background: var(--line); position: relative; overflow: hidden; }
+  .usage i::after { content: ""; position: absolute; inset: 0; width: var(--p); background: var(--accent); }
+  .usage.hot i::after { background: var(--red); }
+  .tools { display: flex; gap: 8px; align-items: center; }
+
+  .btn { background: var(--panel2); border: 1px solid var(--line2); border-radius: 7px; padding: 6px 13px; cursor: pointer; font-weight: 500; color: var(--text); white-space: nowrap; }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #1f1708; font-weight: 700; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  .btn.ghost:hover { color: var(--text); border-color: var(--line2); }
+  .btn.danger:hover { color: var(--red); border-color: var(--red); }
+  .btn[disabled] { opacity: .45; cursor: default; }
+  .toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; }
+
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 450px); gap: 22px; padding: 22px 24px 40px; align-items: start; }
+  @media (max-width: 1050px) { main { grid-template-columns: 1fr; } }
+  .col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+  .side { position: sticky; top: 76px; }
+  @media (max-width: 1050px) { .side { position: static; } }
+
+  /* ---- watch */
+  .watch { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .watch.paused { opacity: .6; }
+  .w-head { display: flex; align-items: center; gap: 14px; padding: 14px 20px 10px; flex-wrap: wrap; }
+  .w-head h2 { margin: 0; font: 700 23px/1.15 var(--sc); color: var(--unique); }
+  .when { color: var(--muted); font-size: 14px; }
+  .when.err { color: var(--red); }
+  .when .live { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--buy); margin-right: 6px; vertical-align: 1px; }
+  .w-head .actions { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+
+  .verdict { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 22px; align-items: center; margin: 4px 20px 0; padding: 16px 20px;
+             border-radius: 10px; background: var(--panel2); border-left: 5px solid var(--line2); }
+  .verdict.good { background: var(--buy-bg); border-left-color: var(--buy); }
+  .verdict.near { background: var(--near-bg); border-left-color: var(--near); }
+  .big { font-weight: 800; font-size: 48px; line-height: 1; letter-spacing: -.01em; white-space: nowrap; }
+  .big small { font-size: 24px; font-weight: 700; margin-left: 3px; color: var(--muted); }
+  .verdict.good .big { color: var(--buy); }
+  .verdict.near .big { color: var(--near); }
+  .say p { margin: 0; }
+  .say .l1 { font-size: 19px; font-weight: 700; }
+  .say .l2 { color: var(--muted); font-size: 15px; margin-top: 2px; }
+
+  /* ---- tracked items: one compact row each; click a row to open its details (one at a time) */
+  .wl { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .wl-head { display: flex; align-items: baseline; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  .wl-head h2 { margin: 0; font-size: 19px; font-weight: 700; }
+  .wl-head span { color: var(--muted); }
+  .wi { border-bottom: 1px solid var(--line); }
+  .wi:last-child { border-bottom: 0; }
+  .wi.paused .wi-row { opacity: .55; }
+  .wi-row { width: 100%; display: grid; grid-template-columns: minmax(0, 1.6fr) 110px minmax(0, 1.3fr) 110px 22px; gap: 16px; align-items: center;
+            padding: 11px 20px 11px 16px; background: transparent; border: 0; border-left: 4px solid var(--line2); text-align: left; cursor: pointer; color: var(--text); }
+  .wi-row:hover { background: rgba(255,255,255,.025); }
+  .wi.good .wi-row { border-left-color: var(--buy); } .wi.near .wi-row { border-left-color: var(--near); } .wi.err .wi-row { border-left-color: var(--red); }
+  .wi.open .wi-row { background: var(--panel2); }
+  .wi-row .nm b { display: block; font: 700 18px/1.2 var(--sc); color: var(--unique); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wi-row .nm small { display: block; color: var(--muted); font-size: 13.5px; }
+  .wi-row .nm small.err { color: var(--red); }
+  .wi-row .pr { font-size: 22px; font-weight: 800; white-space: nowrap; }
+  .wi.good .pr { color: var(--buy); } .wi.near .pr { color: var(--near); }
+  .wi-row .gap { font-weight: 700; }
+  .wi.good .gap { color: var(--buy); } .wi.near .gap { color: var(--near); }
+  .wi-row .gap small { display: block; color: var(--muted); font-weight: 400; font-size: 13.5px; }
+  .wi-row .ls { color: var(--muted); font-size: 14px; text-align: right; }
+  .chev { color: var(--muted); transition: transform .15s; justify-self: end; }
+  .wi.open .chev { transform: rotate(180deg); }
+  @media (prefers-reduced-motion: reduce) { .chev { transition: none; } }
+  .wi-detail { padding: 4px 0 6px; background: var(--panel); }
+  .wi-actions { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 20px 0; }
+  .wi-detail .say-l2 { color: var(--muted); padding: 8px 20px 0; margin: 0; }
+  @media (max-width: 760px) {
+    .wi-row { grid-template-columns: minmax(0, 1fr) auto 18px; }
+    .wi-row .gap, .wi-row .ls { display: none; }
+  }
+
+  /* the price rail ("slide"): cheapest listings on one line against your target */
+  .rail { margin: 0 20px; padding: 30px 6px 4px; }
+  .track { position: relative; height: 12px; border-radius: 6px; background: var(--line); }
+  .zone { position: absolute; top: 0; bottom: 0; }
+  .zone.buy { background: rgba(95,211,138,.45); border-radius: 6px 0 0 6px; }
+  .zone.near { background: rgba(240,180,76,.35); }
+  .notch { position: absolute; top: -26px; bottom: -6px; width: 0; border-left: 2px dashed var(--buy); }
+  .notch span { position: absolute; bottom: calc(100% - 14px); left: 6px; white-space: nowrap; font-size: 14px; font-weight: 700; color: var(--text); }
+  .notch.flip span { left: auto; right: 6px; }
+  .dot { position: absolute; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: var(--accent); border: 3px solid var(--panel); }
+  .dot.buy { background: var(--buy); } .dot.near { background: var(--near); }
+  .ends { display: flex; justify-content: space-between; margin-top: 14px; color: var(--muted); font-size: 14px; }
+
+  /* ---- chart */
+  .hist { margin: 14px 20px 0; padding-top: 14px; border-top: 1px solid var(--line); }
+  .hist-h { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .hist-h h3 { margin: 0; font-size: 17px; font-weight: 700; }
+  .hs { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; color: var(--muted); font-size: 14px; flex-basis: 100%; order: 3; }
+  .hs b { color: var(--text); font-weight: 700; }
+  .hs .sv { margin-left: auto; }
+  .lg { display: inline-flex; align-items: center; gap: 7px; }
+  .lg i, .sw { display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; }
+  .lg i.dot2, .sw.dot2 { width: 10px; height: 10px; border-radius: 50%; }
+  .sw { margin-right: 6px; }
+  .seg { margin-left: auto; display: inline-flex; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 2px; }
+  .seg button { background: transparent; border: 0; padding: 2px 11px; border-radius: 5px; font-size: 14px; color: var(--muted); cursor: pointer; }
+  .seg button.on { background: var(--panel2); color: var(--text); font-weight: 700; }
+  .hist-plot { position: relative; height: 130px; margin-top: 8px; }
+  .hist-plot svg { width: 100%; height: 100%; display: block; overflow: visible; }
+  .hist-plot .empty { padding: 60px 0; text-align: center; }
+  .tip { position: absolute; pointer-events: none; background: var(--panel2); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 11px; font-size: 14px; white-space: nowrap; display: none; z-index: 2; box-shadow: 0 8px 20px rgba(0,0,0,.45); }
+
+  /* ---- listings */
+  .list { margin: 14px 0 0; border-top: 1px solid var(--line); }
+  .row { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto auto; gap: 16px; align-items: center; padding: 10px 20px; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  .row.buy { background: linear-gradient(90deg, var(--buy-bg), transparent 70%); box-shadow: inset 4px 0 0 var(--buy); }
+  .row.near { background: linear-gradient(90deg, var(--near-bg), transparent 70%); box-shadow: inset 4px 0 0 var(--near); }
+  .row .p { font-size: 19px; font-weight: 800; white-space: nowrap; }
+  .row .p small { display: block; font-size: 13px; font-weight: 500; color: var(--muted); }
+  .row .it b { font: 700 16px/1.25 var(--sc); color: var(--unique); }
+  .row .it .meta { display: block; color: var(--muted); font-size: 14px; }
+  .flag { font-size: 14px; font-weight: 700; white-space: nowrap; }
+  .flag.buy { color: var(--buy); } .flag.near { color: var(--near); } .flag.floor { color: var(--ninja); }
+  .chip { display: inline-block; font: 500 13px/1.4 var(--sans); padding: 0 7px; border-radius: 5px; margin-left: 8px; vertical-align: 2px; }
+  .chip.new { border: 1px solid var(--accent); color: var(--accent); }
+  .chip.corr { border: 1px solid var(--red); color: var(--red); }
+  .more { display: block; width: 100%; padding: 9px; background: transparent; border: 0; border-top: 1px solid var(--line); color: var(--muted); cursor: pointer; }
+  .more:hover { color: var(--text); }
+  .empty { padding: 20px; color: var(--muted); }
+  .errbox { margin: 0 20px 6px; color: var(--red); }
+
+  /* ---- side: form + alerts */
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .p-head { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+  .p-head h2 { margin: 0; font-size: 19px; font-weight: 700; }
+  .p-head .count { color: var(--muted); }
+  .p-head .actions { margin-left: auto; }
+  .feed { max-height: 62vh; overflow: auto; }
+  .alert { padding: 12px 18px; border-bottom: 1px solid var(--line); box-shadow: inset 4px 0 0 transparent; }
+  .alert:last-child { border-bottom: 0; }
+  .alert.buy { box-shadow: inset 4px 0 0 var(--buy); } .alert.near { box-shadow: inset 4px 0 0 var(--near); } .alert.drop { box-shadow: inset 4px 0 0 var(--ninja); }
+  .alert.fresh { animation: flash 2.5s ease-out; }
+  @keyframes flash { from { background: rgba(217,167,90,.22); } to { background: transparent; } }
+  @media (prefers-reduced-motion: reduce) { .alert.fresh { animation: none; } }
+  .alert .t { display: flex; gap: 10px; align-items: baseline; }
+  .alert .t b { font-size: 16px; }
+  .alert .t time { margin-left: auto; color: var(--muted); font-size: 14px; }
+  .alert .b { color: #d6d0c4; margin-top: 2px; }
+  .alert .a { margin-top: 8px; }
+
+  form { padding: 16px 18px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
+  form label { display: flex; flex-direction: column; gap: 5px; font-size: 14px; color: var(--muted); }
+  form input, form select { background: var(--bg); border: 1px solid var(--line2); border-radius: 7px; padding: 8px 10px; color: var(--text); width: 100%; }
+  form input:focus, form select:focus { outline: none; border-color: var(--accent); }
+  .full { grid-column: 1 / -1; }
+  .decoded { font-size: 14px; color: var(--muted); white-space: pre-wrap; background: var(--bg); border: 1px dashed var(--line2); border-radius: 7px; padding: 9px 11px; display: none; }
+  .decoded.err { color: var(--red); }
+  .modeseg { display: inline-flex; justify-self: start; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 3px; }
+  .modeseg button { background: transparent; border: 0; padding: 5px 13px; border-radius: 6px; color: var(--muted); cursor: pointer; }
+  .modeseg button.on { background: var(--panel2); color: var(--text); font-weight: 700; }
+  .uqwrap { position: relative; display: flex; flex-direction: column; gap: 10px; }
+  .uqlist { position: absolute; top: 64px; left: 0; right: 0; z-index: 4; background: var(--panel2); border: 1px solid var(--line2); border-radius: 9px; max-height: 340px; overflow: auto; box-shadow: 0 14px 30px rgba(0,0,0,.55); display: none; }
+  .uqrow { display: flex; align-items: center; gap: 10px; padding: 7px 11px; cursor: pointer; border-bottom: 1px solid var(--line); }
+  .uqrow.on, .uqrow:hover { background: #2c333f; }
+  .uqrow img, .picked img { width: 32px; height: 32px; object-fit: contain; flex: none; }
+  .uqrow .ic { width: 32px; height: 32px; flex: none; border-radius: 5px; background: var(--line); }
+  .uqrow .nm, .picked .nm { flex: 1; min-width: 0; }
+  .uqrow .nm b, .picked .nm b { font: 700 16px/1.2 var(--sc); color: var(--unique); }
+  .uqrow .nm span, .picked .nm span { display: block; color: var(--muted); font-size: 13px; }
+  .uqrow .pr { text-align: right; white-space: nowrap; }
+  .uqrow .pr span { display: block; color: var(--muted); font-size: 13px; }
+  .picked { display: none; align-items: center; gap: 11px; padding: 9px 11px; border: 1px solid var(--accent); border-radius: 9px; background: rgba(217,167,90,.07); }
+  .chk { flex-direction: row !important; align-items: center; gap: 8px !important; color: var(--text) !important; }
+  .chk input { width: auto !important; }
+  .mods { border: 1px solid var(--line2); border-radius: 9px; padding: 10px 12px; background: var(--bg); }
+  .mods-h { font-weight: 700; color: var(--text); margin-bottom: 6px; }
+  .mods-h span { display: block; font-weight: 400; color: var(--muted); font-size: 13px; }
+  .mrow { display: grid; grid-template-columns: 22px minmax(0, 1fr) 64px 64px; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+  .mrow:first-child { border-top: 0; }
+  .mrow input[type=checkbox] { width: 16px; height: 16px; }
+  .mrow .mt { font-size: 14px; color: var(--text); line-height: 1.3; }
+  .mrow .mt small { display: block; color: var(--muted); font-size: 12.5px; }
+  .mrow.off .mt { color: var(--muted); }
+  .mrow input[type=number] { padding: 5px 7px; font-size: 14px; }
+  .mrow input[type=number]:disabled { opacity: .35; }
+  .addstat { position: relative; margin-top: 8px; }
+  .addstat .uqlist { top: 42px; }
+  .formbar { grid-column: 1 / -1; display: flex; gap: 8px; justify-content: flex-end; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--accent); color: #1f1708; padding: 8px 16px; border-radius: 8px; font-weight: 700; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.on { opacity: 1; }
+  @media (max-width: 640px) {
+    header, main { padding-left: 14px; padding-right: 14px; }
+    .w-head, .list .row { padding-left: 14px; padding-right: 14px; }
+    .verdict { grid-template-columns: 1fr; margin: 4px 14px 0; } .rail, .hist { margin-left: 14px; margin-right: 14px; }
+    .big { font-size: 40px; }
+    .row { grid-template-columns: 92px minmax(0, 1fr); row-gap: 6px; }
+    .row .flag, .row > .btn { grid-column: 2; justify-self: start; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><h1>PoE2 trade alerts</h1><span id="league"></span></div>
+  <div class="cur">Prices in
+    <span class="switch" id="curswitch"><button type="button" data-base="chaos">Chaos</button><button type="button" data-base="divine">Divine</button></span>
+    <span class="rate" id="rates"></span></div>
+  <div class="spacer"></div>
+  <span class="usage" id="usage" title="The trade site allows about 600 searches per 6 hours per internet connection"><span></span><i style="--p:0%"></i></span>
+  <div class="tools">
+    <label class="toggle"><input type="checkbox" id="sound" checked> Sound</label>
+    <button class="btn ghost" id="test">Test alert</button>
+    <button class="btn primary" id="add">Add watch</button>
+  </div>
+</header>
+
+<main>
+  <div class="col" id="watches"></div>
+  <div class="col side">
+    <div class="panel" id="formcard" style="display:none">
+      <div class="p-head"><h2 id="formtitle">Add watch</h2></div>
+      <form id="form" autocomplete="off">
+        <div class="modeseg full" id="modeseg"><button type="button" data-mode="unique" class="on">Pick a unique</button><button type="button" data-mode="url">Paste trade URL</button></div>
+        <div class="full uqwrap" id="m-unique">
+          <label>Unique item <input id="uq" placeholder="Start typing a unique name or base, e.g. Greentusk" autocomplete="off"></label>
+          <div class="uqlist" id="uqlist"></div>
+          <div class="picked" id="picked"></div>
+          <div class="mods" id="mods" hidden>
+            <div class="mods-h">Filter by mod lines <span>Tick a line and set a minimum roll. Leave it unticked to accept any roll.</span></div>
+            <div id="modrows"></div>
+            <div class="addstat"><input id="statq" placeholder="Add another stat, e.g. resistance or life" autocomplete="off"><div class="uqlist" id="statlist"></div></div>
+          </div>
+          <label class="chk"><input type="checkbox" name="nocorrupt"> Exclude corrupted</label>
+        </div>
+        <div class="full" id="m-url" style="display:none">
+          <label>Trade URL (build the search on the trade site, hit Search, paste the URL)
+            <input name="url" placeholder="https://www.pathofexile.com/trade2/search/poe2/…"></label>
+          <div class="decoded" id="decoded" style="margin-top:10px"></div>
+        </div>
+        <label class="full">Name <input name="name" required></label>
+        <label><span>Alert at or below (<span class="u">c</span>)</span> <input name="below" type="number" step="any" min="0"></label>
+        <label>Near target, new listings within % <input name="near_pct" type="number" step="any" min="0" placeholder="e.g. 15"></label>
+        <label>Near current floor, % <input name="near_floor_pct" type="number" step="any" min="0" placeholder="optional"></label>
+        <label>Floor drop alert, % <input name="floor_drop_pct" type="number" step="any" min="0" placeholder="e.g. 10"></label>
+        <label>Check every (s) <input name="every" type="number" min="10" placeholder="300 (5 min)"></label>
+        <label>Seller status
+          <select name="status">
+            <option value="">default / as in URL</option>
+            <option value="online">online</option>
+            <option value="securable">instant buyout</option>
+            <option value="available">available</option>
+            <option value="any">any</option>
+          </select></label>
+        <div class="formbar">
+          <button type="button" class="btn ghost" id="cancel">Cancel</button>
+          <button class="btn primary">Save watch</button>
+        </div>
+      </form>
+    </div>
+    <div class="panel">
+      <div class="p-head"><h2>Alerts</h2><span class="count" id="alertcount"></span>
+        <div class="actions"><button class="btn ghost" id="clear">Clear</button></div></div>
+      <div class="feed" id="feed"></div>
+    </div>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = v => v == null ? "—" : v >= 100 ? Math.round(v).toLocaleString() : (+v.toPrecision(3)).toString();
+const dur = s => s == null ? "" : s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(1)}h`;
+let ranges = {}, histCache = {}, lastKey = "", S = null, fetchedAt = 0, lastSeq = null, clearedSeq = 0, editing = null;
+
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); setTimeout(() => t.classList.remove("on"), 1400); }
+async function post(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
+}
+function beep() {
+  if (!$("#sound").checked) return;
+  try {
+    const ac = new AudioContext(), o = ac.createOscillator(), g = ac.createGain();
+    o.connect(g); g.connect(ac.destination); o.type = "triangle";
+    o.frequency.setValueAtTime(880, ac.currentTime); o.frequency.setValueAtTime(1320, ac.currentTime + .12);
+    g.gain.setValueAtTime(.18, ac.currentTime); g.gain.exponentialRampToValueAtTime(.001, ac.currentTime + .45);
+    o.start(); o.stop(ac.currentTime + .5);
+  } catch (e) {}
+}
+
+const LV = {"BELOW TARGET": "buy", "NEAR TARGET": "near", "AT FLOOR": "floor"};
+const FLAG = {buy: "Under target", near: "Near target", floor: "At the floor"};
+let expanded = {};
+const money = (v, u) => v == null ? "—" : `${fmt(v)}${u === "c" ? "c" : " " + u}`;
+
+function rail(w, u) {
+  // the price "slide": the cheapest listings as dots on one line, with your target and buy/near zones
+  const ls = (w.view.listings || []).filter(l => l.value != null);
+  if (!ls.length) return "";
+  const vals = ls.map(l => l.value), target = w.below, nearHi = target != null && w.near_pct ? target * (1 + w.near_pct / 100) : null;
+  const lo = Math.max(0, Math.min(...vals, target ?? Infinity) * 0.9), hi = Math.max(...vals, target ?? 0, nearHi ?? 0) * 1.06 || 1;
+  const X = v => Math.max(0, Math.min(100, (v - lo) / ((hi - lo) || 1) * 100));
+  let h = "";
+  if (target != null) {
+    h += `<div class="zone buy" style="left:0;width:${X(target)}%"></div>`;
+    if (nearHi) h += `<div class="zone near" style="left:${X(target)}%;width:${X(nearHi) - X(target)}%"></div>`;
+    h += `<div class="notch ${X(target) > 70 ? "flip" : ""}" style="left:${X(target)}%"><span>Target ${money(target, u)}</span></div>`;
+  }
+  const stack = {};
+  ls.forEach(l => {
+    const k = Math.round(X(l.value) * 2), n = stack[k] = (stack[k] || 0) + 1;
+    if (n > 3) return;
+    h += `<span class="dot ${LV[l.level] || ""}" style="left:${X(l.value)}%;transform:translateY(${-(n - 1) * 11}px)" title="${esc(l.price)}, ${esc(l.account)}"></span>`;
+  });
+  return `<div class="rail"><div class="track">${h}</div><div class="ends"><span>${money(lo, u)}</span><span>${money(hi, u)}</span></div></div>`;
+}
+
+let openName = localStorage.getItem("openWatch");
+
+function summary(w, u) {
+  // what the collapsed row says: price, how it compares to the target, and a colour class
+  const v = w.view || {}, ls = v.listings || [], f = v.floor, t = w.below;
+  if (w.enabled === false) return {cls: "paused", price: "—", gap: "Paused", sub: t != null ? `Target ${money(t, u)}` : ""};
+  if (w.error) return {cls: "err", price: f != null ? money(f, u) : "—", gap: "Check failed", sub: "Open for details"};
+  if (f == null) return {cls: "", price: "—", gap: v.last ? "No listings" : "Waiting", sub: t != null ? `Target ${money(t, u)}` : ""};
+  const under = ls.filter(l => l.level === "BELOW TARGET").length;
+  if (t == null) return {cls: "", price: money(f, u), gap: "Cheapest now", sub: w.near_floor_pct ? `Alerts within ${w.near_floor_pct}% of it` : ""};
+  const d = f - t, nearHi = w.near_pct ? t * (1 + w.near_pct / 100) : null;
+  if (d <= 0) return {cls: "good", price: money(f, u), gap: d === 0 ? "At target" : `${money(-d, u)} under target`, sub: `${under} of ${ls.length} cheapest under ${money(t, u)}`};
+  return {cls: nearHi && f <= nearHi ? "near" : "", price: money(f, u), gap: `${money(d, u)} over target`, sub: `Target ${money(t, u)}`};
+}
+
+function whenText(w, now) {
+  const v = w.view || {};
+  if (w.enabled === false) return "Paused";
+  if (w.error) return `<span class="err">${esc(w.error)}</span>`;
+  if (v.polling) return "Checking now";
+  return `${w.last_ago != null ? `Checked <span data-since="${fetchedAt - w.last_ago * 1000}">${dur(w.last_ago + now)}</span> ago, next in ` : "Next check in "}<span data-due="${fetchedAt + (w.next_in ?? 0) * 1000}">${dur(Math.max(0, (w.next_in ?? 0) - now))}</span>`;
+}
+
+function detail(w, i, u) {
+  const v = w.view || {}, paused = w.enabled === false, ls = v.listings || [];
+  const shown = expanded[w.name] ? ls : ls.slice(0, 5);
+  const rows = shown.map(l => {
+    const lv = LV[l.level] || "", [p, eq] = l.price.split(" (≈");
+    return `<div class="row ${lv === "floor" ? "" : lv}">
+      <div class="p num">${esc(p)}${eq ? `<small>about ${esc(eq.replace(")", ""))}</small>` : ""}</div>
+      <div class="it"><b>${esc(l.name)}</b>${l.new ? `<span class="chip new">New</span>` : ""}${l.corrupted ? `<span class="chip corr">Corrupted</span>` : ""}
+        <span class="meta">${esc(l.account)}, listed ${esc(l.age)} ago${l.ilvl ? `, item level ${l.ilvl}` : ""}</span></div>
+      <div class="flag ${lv}">${FLAG[lv] || ""}</div>
+      ${v.link ? `<a class="btn" href="${esc(v.link)}" target="_blank">Open search</a>` : "<span></span>"}</div>`;
+  }).join("");
+  return `<div class="wi-detail">
+    <div class="wi-actions">
+      <button class="btn" data-check="${i}" ${paused ? "disabled" : ""}>Check now</button>
+      ${v.link || w.url ? `<a class="btn" target="_blank" href="${esc(v.link || w.url)}">Open search</a>` : ""}
+      <button class="btn ghost" data-edit="${i}">Edit</button>
+      <button class="btn ghost" data-dup="${i}" title="Track the same item again with different rolls or target">Duplicate</button>
+      <button class="btn ghost" data-pause="${i}">${paused ? "Resume" : "Pause"}</button>
+      <button class="btn ghost danger" data-remove="${i}">Remove</button>
+    </div>
+    ${w.error ? `<p class="errbox" style="margin-top:10px">Last check failed: ${esc(w.error)}</p>` : ""}
+    ${paused ? "" : rail(w, u)}
+    ${paused ? "" : `<div class="hist" data-hist="${esc(w.name)}">
+      <div class="hist-h"><h3>Lowest offered over time</h3><span class="hs"></span>
+        <span class="seg">${[[6, "6h"], [24, "24h"], [168, "7d"], [0, "All"]].map(([h, l]) => `<button data-range="${h}" class="${(ranges[w.name] ?? 24) === h ? "on" : ""}">${l}</button>`).join("")}</span></div>
+      <div class="hist-plot"></div></div>`}
+    ${!paused && ls.length ? `<div class="list">${rows}${ls.length > 5 ? `<button class="more" data-more="${esc(w.name)}">${expanded[w.name] ? "Show fewer" : `Show all ${ls.length} cheapest`}</button>` : ""}</div>` : ""}
+  </div>`;
+}
+
+function renderWatches() {
+  const u = S.unit, now = (Date.now() - fetchedAt) / 1000;
+  const order = S.watches.map((w, i) => [w, i]).sort((a, b) => (a[0].enabled === false) - (b[0].enabled === false));
+  const active = S.watches.filter(w => w.enabled !== false).length, paused = S.watches.length - active;
+  if (!S.watches.length) { $("#watches").innerHTML = `<section class="wl"><div class="empty">No watches yet. Click Add watch and pick a unique, or paste a trade site search.</div></section>`; return; }
+  $("#watches").innerHTML = `<section class="wl"><div class="wl-head"><h2>Tracked items</h2><span>${active} active${paused ? `, ${paused} paused` : ""}</span></div>` +
+    order.map(([w, i]) => {
+      const sm = summary(w, u), open = openName === w.name;
+      return `<div class="wi ${sm.cls} ${open ? "open" : ""}">
+        <button class="wi-row" data-toggle="${esc(w.name)}" aria-expanded="${open}">
+          <span class="nm"><b>${esc(w.name)}</b><small>${whenText(w, now)}</small></span>
+          <span class="pr num">${sm.price}</span>
+          <span class="gap">${sm.gap}<small>${sm.sub}</small></span>
+          <span class="ls">${w.view?.total != null ? `${w.view.total.toLocaleString()}${w.view.total >= 10000 ? "+" : ""} listed` : ""}</span>
+          <span class="chev" aria-hidden="true">▾</span>
+        </button>
+        ${open ? detail(w, i, u) : ""}
+      </div>`;
+    }).join("") + `</section>`;
+}
+
+function renderFeed() {
+  const items = S.alerts.filter(a => a.seq > clearedSeq);
+  $("#alertcount").textContent = items.length ? items.length : "";
+  if (!items.length) { $("#feed").innerHTML = `<div class="empty">No alerts yet. When a price hits your target, it shows up here and as a desktop notification.</div>`; return; }
+  const fresh = lastSeq == null ? 0 : lastSeq;
+  $("#feed").innerHTML = items.map(a => `<div class="alert ${a.kind} ${a.seq > fresh && lastSeq != null ? "fresh" : ""}">
+    <div class="t"><b>${esc(a.title)}</b><time class="num">${esc(a.ts.slice(11, 16))}</time></div>
+    <div class="b">${esc(a.body)}</div>
+    ${a.link ? `<div class="a"><a class="btn" target="_blank" href="${esc(a.link)}">Open search</a></div>` : ""}
+  </div>`).join("");
+}
+
+function renderHeader() {
+  $("#league").textContent = S.league;
+  document.querySelectorAll("#curswitch button").forEach(b => b.classList.toggle("on", b.dataset.base === S.base));
+  const r = S.base === "divine" ? (S.rates.chaos ? `1 chaos = ${fmt(S.rates.chaos)} div` : "") : (S.rates.divine ? `1 divine = <b>${fmt(S.rates.divine)}</b>c` : "");
+  $("#rates").innerHTML = r;
+  document.querySelectorAll(".u").forEach(e => e.textContent = S.unit);
+  const used = S.budget.used.search || 0, cap = S.budget.cap.search || 600, el = $("#usage");
+  el.querySelector("span").textContent = `Trade site use: ${used} of ${cap} searches (6h)`;
+  el.querySelector("i").style.setProperty("--p", `${Math.min(100, used / cap * 100)}%`);
+  el.classList.toggle("hot", used / cap > .8);
+}
+
+async function refresh() {
+  try {
+    S = await (await fetch("/api/state")).json(); fetchedAt = Date.now();
+    const top = S.alerts[0]?.seq ?? 0;
+    if (lastSeq != null && top > lastSeq) {
+      const fresh = S.alerts.filter(a => a.seq > lastSeq);
+      if (fresh.some(a => a.kind !== "info")) beep();
+      document.title = `(${fresh.length}) PoE2 Trade Alerts`;
+    }
+    renderHeader();
+    const key = JSON.stringify([S.watches.map(w => ({...w, next_in: null, last_ago: null, polling: w.view?.polling, last: w.view?.last})), top, clearedSeq, openName]);
+    if (key !== lastKey) { renderWatches(); renderFeed(); drawCharts(true); lastKey = key; }
+    lastSeq = top;
+  } catch (e) { document.title = "⚠ disconnected — PoE2 Trade Alerts"; }
+}
+window.addEventListener("focus", () => document.title = "PoE2 Trade Alerts");
+setInterval(refresh, 2000);
+setInterval(() => {  // tick timers without re-rendering (keeps buttons clickable)
+  const t = Date.now();
+  document.querySelectorAll("[data-due]").forEach(e => e.textContent = dur(Math.max(0, (+e.dataset.due - t) / 1000)));
+  document.querySelectorAll("[data-since]").forEach(e => e.textContent = dur((t - +e.dataset.since) / 1000));
+}, 1000);
+refresh();
+
+// ---- lowest-offered history chart (single series: step line + target reference + hover crosshair)
+function niceTicks(lo, hi, n = 4) {
+  const span = hi - lo || 1, step0 = span / n, mag = 10 ** Math.floor(Math.log10(step0));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= step0);
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+function tlabel(t, spanH) {
+  const d = new Date(t * 1000);
+  return spanH > 36 ? d.toLocaleDateString([], {month: "short", day: "numeric"}) + " " + d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})
+                    : d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+}
+async function drawCharts(refetch, only) {
+  for (const el of document.querySelectorAll("[data-hist]")) {
+    const name = el.dataset.hist; if (only && name !== only) continue;
+    const hours = ranges[name] ?? 24, ck = name + "|" + hours, w = S.watches.find(x => x.name === name);
+    if (histCache[ck]) plot(el, histCache[ck], w, hours);
+    if (refetch || !histCache[ck]) {
+      histCache[ck] = await (await fetch(`/api/history?name=${encodeURIComponent(name)}&hours=${hours}`)).json();
+      const cur = [...document.querySelectorAll("[data-hist]")].find(e => e.dataset.hist === name);
+      if (cur && (ranges[name] ?? 24) === hours) plot(cur, histCache[ck], w, hours);
+    }
+  }
+}
+function plot(el, data, w, hours) {
+  // two series on one price axis: own lowest-offered (step line) + poe.ninja daily value (line + dots)
+  const C_OWN = "#c8913a", C_NJ = "#4a8fe8";
+  const box = el.querySelector(".hist-plot"), u = S.unit, hs = el.querySelector(".hs");
+  const pts = data.own || [], vals = pts.filter(p => p.floor != null), nj = data.ninja, np = nj?.points || [];
+  const legend = `<span class="lg"><i style="background:${C_OWN}"></i>Cheapest on your search</span>` +
+    (nj ? `<span class="lg"><i class="dot2" style="background:${C_NJ}"></i>${nj.url ? `<a href="${esc(nj.url)}" target="_blank">poe.ninja</a>` : "poe.ninja"} typical price, once a day${nj.corrupted ? " (corrupted)" : ""}</span>` : "");
+  const now = vals.length ? `<span>Now <b>${money(vals[vals.length - 1].floor, u)}</b></span>` : "";
+  const njNow = nj?.value != null ? `<span>poe.ninja <b>${money(nj.value, u)}</b></span>` : "";
+  if (vals.length < 2 && np.length < 2) {
+    hs.innerHTML = legend;
+    box.innerHTML = `<div class="empty muted">Collecting data. Each check adds a point${vals.length ? `; the first was ${money(vals[0].floor, u)}` : ""}.</div>`;
+    return;
+  }
+  const fl = vals.map(p => p.floor), lo = fl.length ? Math.min(...fl) : null, hi = fl.length ? Math.max(...fl) : null;
+  hs.innerHTML = legend + `<span class="sv lg">${now}${fl.length ? `<span>Low <b>${money(lo, u)}</b></span><span>High <b>${money(hi, u)}</b></span>` : ""}${njNow}</span>`;
+  const W = box.clientWidth || 600, H = box.clientHeight, L = 46, R = 14, T = 8, B = 22, target = w?.below;
+  const all = [...fl, ...np.map(p => p.value), ...(target != null ? [target] : [])];
+  let y0 = Math.min(...all), y1 = Math.max(...all), pad = (y1 - y0) * .08 || y1 * .05 || 1;
+  y0 = Math.max(0, y0 - pad); y1 += pad;
+  const ts = [...pts.map(p => p.t), ...np.map(p => p.t)], t0 = Math.min(...ts), t1 = Math.max(Date.now() / 1000, ...ts);
+  const X = t => L + (t - t0) / ((t1 - t0) || 1) * (W - L - R), Y = v => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
+  const spanH = (t1 - t0) / 3600;
+  let g = "";
+  for (const v of niceTicks(y0, y1)) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#2b313b" stroke-width="1"/>
+    <text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="13" fill="#a3abb8" class="num">${fmt(v)}</text>`;
+  const nx = W < 520 ? 2 : 4;
+  for (let i = 0; i < nx; i++) { const t = t0 + (t1 - t0) * i / (nx - 1);
+    g += `<text x="${X(t)}" y="${H - 5}" text-anchor="${i === 0 ? "start" : i === nx - 1 ? "end" : "middle"}" font-size="13" fill="#a3abb8">${tlabel(t, spanH)}</text>`; }
+  if (target != null) g += `<line x1="${L}" x2="${W - R}" y1="${Y(target)}" y2="${Y(target)}" stroke="#6fcf7f" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="${L + 6}" y="${Y(target) - 6}" text-anchor="start" font-size="13" fill="#ece6da">Target ${money(target, u)}</text>`;
+  if (np.length) {
+    g += `<path d="${np.map((p, i) => `${i ? "L" : "M"}${X(p.t)},${Y(p.value)}`).join("")}" fill="none" stroke="${C_NJ}" stroke-width="2" stroke-linejoin="round"/>`;
+    np.forEach(p => g += `<circle cx="${X(p.t)}" cy="${Y(p.value)}" r="4" fill="${C_NJ}" stroke="#1b1f26" stroke-width="2"/>`);
+  }
+  // step-after line: lowest offer holds until the next check; gaps where a check had no listings
+  let d = "", pen = false;
+  pts.forEach((p, i) => {
+    if (p.floor == null) { pen = false; return; }
+    d += pen ? `H${X(p.t)}V${Y(p.floor)}` : `M${X(p.t)},${Y(p.floor)}`; pen = true;
+    if (i === pts.length - 1) d += `H${X(t1)}`;
+  });
+  if (d) g += `<path d="${d}" fill="none" stroke="${C_OWN}" stroke-width="2" stroke-linejoin="round"/>`;
+  if (vals.length) g += `<circle cx="${X(t1)}" cy="${Y(vals[vals.length - 1].floor)}" r="4.5" fill="${C_OWN}" stroke="#1b1f26" stroke-width="2"/>`;
+  g += `<g class="hover" style="display:none"><line y1="${T}" y2="${H - B}" stroke="#7d8696" stroke-width="1"/>
+    <circle class="ho" r="4.5" fill="${C_OWN}" stroke="#1b1f26" stroke-width="2"/><circle class="hn" r="5" fill="${C_NJ}" stroke="#1b1f26" stroke-width="2"/></g>`;
+  g += `<rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" class="hit"/>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}">${g}</svg><div class="tip"></div>`;
+  const svg = box.querySelector("svg"), hv = svg.querySelector(".hover"), tip = box.querySelector(".tip");
+  const near = (arr, mx) => arr.length ? arr.reduce((a, b) => Math.abs(X(b.t) - mx) < Math.abs(X(a.t) - mx) ? b : a) : null;
+  svg.querySelector(".hit").addEventListener("mousemove", e => {
+    const mx = e.clientX - svg.getBoundingClientRect().left;
+    const o = near(vals, mx), n = near(np, mx);
+    const pick = o && (!n || Math.abs(X(o.t) - mx) <= Math.abs(X(n.t) - mx)) ? o : null;  // crosshair snaps to the closer series
+    const tx = pick ? pick.t : n.t;
+    hv.style.display = ""; const ln = hv.querySelector("line"); ln.setAttribute("x1", X(tx)); ln.setAttribute("x2", X(tx));
+    const ho = hv.querySelector(".ho"), hn = hv.querySelector(".hn");
+    ho.style.display = pick ? "" : "none"; if (pick) { ho.setAttribute("cx", X(pick.t)); ho.setAttribute("cy", Y(pick.floor)); }
+    const nShow = n && Math.abs(X(n.t) - X(tx)) < 30;
+    hn.style.display = nShow ? "" : "none"; if (nShow) { hn.setAttribute("cx", X(n.t)); hn.setAttribute("cy", Y(n.value)); }
+    tip.innerHTML = `<span class="muted">${tlabel(tx, 48)}</span>` +
+      (pick ? `<br><i class="sw" style="background:${C_OWN}"></i>Cheapest <b>${money(pick.floor, u)}</b>${pick.total != null ? ` <span class="muted">(${pick.total} listed)</span>` : ""}` : "") +
+      (nShow ? `<br><i class="sw dot2" style="background:${C_NJ}"></i>poe.ninja <b>${money(n.value, u)}</b>${n.count != null ? ` <span class="muted">(${n.count} listed)</span>` : ""}` : "");
+    tip.style.display = "block";
+    const ax = X(tx) + 12, flip = ax + tip.offsetWidth > W;
+    tip.style.left = (flip ? X(tx) - 12 - tip.offsetWidth : ax) + "px"; tip.style.top = "4px";
+  });
+  svg.querySelector(".hit").addEventListener("mouseleave", () => { hv.style.display = "none"; tip.style.display = "none"; });
+}
+window.addEventListener("resize", () => S && drawCharts(false));
+
+// ---- actions
+document.addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const d = b.dataset;
+  try {
+    if (d.range != null) {
+      const name = b.closest("[data-hist]").dataset.hist; ranges[name] = +d.range;
+      b.parentNode.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+      return drawCharts(true, name);
+    }
+    if (d.base) {
+      if (d.base === S.base) return;
+      await post("/api/base", {base: d.base}); histCache = {}; lastKey = ""; UQ = null;
+      toast(`Prices now in ${d.base}`); return refresh();
+    }
+    if (d.toggle != null) {
+      openName = openName === d.toggle ? null : d.toggle;
+      openName ? localStorage.setItem("openWatch", openName) : localStorage.removeItem("openWatch");
+      lastKey = ""; return refresh();
+    }
+    if (d.more) { expanded[d.more] = !expanded[d.more]; lastKey = ""; return refresh(); }
+    if (d.check) { await post("/api/check", {name: S.watches[d.check].name}); toast("Checking now"); }
+    if (d.remove && confirm(`Remove watch “${S.watches[d.remove].name}”?`)) await post("/api/remove", {name: S.watches[d.remove].name});
+    if (d.pause) { const w = S.watches[d.pause]; await post("/api/watch", {watch: {...strip(w), enabled: w.enabled === false}, old_name: w.name}); }
+    if (d.edit) openForm(S.watches[d.edit]);
+    if (d.dup) openForm(S.watches[d.dup], true);
+    refresh();
+  } catch (err) { alert(err.message); }
+});
+const strip = w => Object.fromEntries(["name","url","query","league","status","below","near_pct","near_floor_pct","floor_drop_pct","every","enabled"].filter(k => w[k] != null).map(k => [k, w[k]]));
+$("#test").onclick = () => post("/api/test", {}).then(refresh);
+$("#clear").onclick = () => { clearedSeq = S.alerts[0]?.seq ?? 0; lastKey = ""; renderFeed(); };
+$("#add").onclick = () => openForm(null);
+$("#cancel").onclick = () => { $("#formcard").style.display = "none"; };
+
+// ---- add / edit form: pick a unique from a list, or paste a trade URL
+let mode = "unique", picked = null, UQ = null, uqSel = 0;
+async function loadUniques() { if (!UQ) UQ = await (await fetch("/api/uniques")).json(); return UQ; }
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll("#modeseg button").forEach(b => b.classList.toggle("on", b.dataset.mode === m));
+  $("#m-unique").style.display = m === "unique" ? "" : "none";
+  $("#m-url").style.display = m === "url" ? "" : "none";
+  $("#form").elements.url.required = m === "url";
+}
+document.querySelectorAll("#modeseg button").forEach(b => b.onclick = () => { setMode(b.dataset.mode); (b.dataset.mode === "unique" ? $("#uq") : $("#form").elements.url).focus(); });
+const priceCell = u => u.value != null ? `<b class="num">≈ ${fmt(u.value)} ${UQ.unit}</b><span>${u.listings} listed</span>` : `<span>no poe.ninja price</span>`;
+function showPicked(u, existing) {
+  picked = u; const box = $("#picked"), f = $("#form");
+  if (!u) { box.style.display = "none"; return; }
+  loadMods(u, existing || []);
+  box.style.display = "flex";
+  box.innerHTML = `${u.icon ? `<img src="${esc(u.icon)}" alt="">` : ""}<div class="nm"><b>${esc(u.name)}</b><span>${esc(u.type)}${u.cat ? `, ${esc(u.cat)}` : ""}</span></div>
+    <div class="pr" style="text-align:right;font-size:12.5px">${u.value != null ? `poe.ninja <b class="num">≈ ${fmt(u.value)} ${UQ.unit}</b><br><span class="muted">${u.listings} listed</span>` : `<span class="muted">no poe.ninja price</span>`}</div>
+    <button type="button" class="btn small ghost" id="unpick">Change</button>`;
+  $("#unpick").onclick = () => { showPicked(null); $("#mods").hidden = true; modRows = []; $("#uq").value = ""; $("#uq").style.display = ""; $("#uq").focus(); };
+  $("#uq").style.display = "none"; $("#uqlist").style.display = "none";
+  if (!f.elements.name.value || f.elements.name.dataset.auto) { f.elements.name.value = freeName(u.name); f.elements.name.dataset.auto = "1"; }
+  f.elements.below.placeholder = u.value != null ? `e.g. ${fmt(u.value * 0.8)} (80% of ninja)` : "";
+  if (!f.elements.status.value) f.elements.status.value = "securable";
+}
+function uqSearch() {
+  const toks = $("#uq").value.toLowerCase().split(/\s+/).filter(Boolean), list = $("#uqlist");
+  if (!toks.length || !UQ) { list.style.display = "none"; return; }
+  const hits = UQ.items.filter(u => { const t = `${u.name} ${u.type}`.toLowerCase(); return toks.every(k => t.includes(k)); }).slice(0, 15);
+  uqSel = Math.min(uqSel, Math.max(0, hits.length - 1));
+  list.style.display = "block";
+  list.innerHTML = hits.length ? hits.map((u, i) => `<div class="uqrow ${i === uqSel ? "on" : ""}" data-i="${i}">
+      ${u.icon ? `<img src="${esc(u.icon)}" alt="" loading="lazy">` : `<span class="ic"></span>`}
+      <div class="nm"><b>${esc(u.name)}</b><span>${esc(u.type)}</span></div><div class="pr">${priceCell(u)}</div></div>`).join("")
+    : `<div class="empty">No unique matches “${esc($("#uq").value)}”.</div>`;
+  list._hits = hits;
+  list.querySelectorAll(".uqrow").forEach(r => r.onmousedown = e => { e.preventDefault(); showPicked(hits[+r.dataset.i]); });
+}
+$("#uq").addEventListener("input", async () => { await loadUniques(); uqSel = 0; uqSearch(); });
+$("#uq").addEventListener("keydown", e => {
+  const hits = $("#uqlist")._hits || [];
+  if (e.key === "ArrowDown") { uqSel = Math.min(uqSel + 1, hits.length - 1); uqSearch(); e.preventDefault(); }
+  if (e.key === "ArrowUp") { uqSel = Math.max(uqSel - 1, 0); uqSearch(); e.preventDefault(); }
+  if (e.key === "Enter") { e.preventDefault(); if (hits[uqSel]) showPicked(hits[uqSel]); }
+  if (e.key === "Escape") $("#uqlist").style.display = "none";
+});
+$("#uq").addEventListener("blur", () => setTimeout(() => $("#uqlist").style.display = "none", 150));
+$("#form").elements.name.addEventListener("input", e => delete e.target.dataset.auto);
+
+// ---- names: a new watch gets a free name, built from the unique and its ticked lines
+const taken = n => S.watches.some(w => w.name === n && w.name !== editing?.name);
+function freeName(base) { let n = base, k = 2; while (taken(n)) n = `${base} ${k++}`; return n; }
+const STOP = new Set("a an the to of for with and if at least each time they have has deal gain your you in on is are by from per increased more chance".split(" "));
+function lineLabel(m) {
+  const words = m.text.replace(/\(.*?\)|[#%+\d.\-]+/g, " ").split(/\s+/).filter(x => x && !STOP.has(x.toLowerCase())).slice(0, 3).join(" ");
+  const lim = m.min !== "" && m.min != null ? `${fmtR(+m.min)}+` : m.max !== "" && m.max != null ? `≤${fmtR(+m.max)}` : "";
+  return `${lim} ${words}`.trim();
+}
+function updateAutoName() {
+  const f = $("#form"); if (!picked || !f.elements.name.dataset.auto) return;
+  const on = modRows.filter(m => m.on && m.stat);
+  f.elements.name.value = freeName(on.length ? `${picked.name} (${on.map(lineLabel).join(", ")})` : picked.name);
+}
+
+// ---- mod-line filters for a picked unique
+let modRows = [];
+const fmtR = v => v == null ? "" : (+v.toFixed(1)).toString();
+function renderMods() {
+  $("#modrows").innerHTML = modRows.map((m, i) => `<div class="mrow ${m.stat ? "" : "off"}">
+      <input type="checkbox" data-mi="${i}" data-mk="on" ${m.on ? "checked" : ""} ${m.stat ? "" : "disabled"} aria-label="Filter on this line">
+      <span class="mt">${esc(m.text)}${m.stat ? (m.lo != null ? `<small>Rolls ${fmtR(m.lo)} to ${fmtR(m.hi)}</small>` : "") : "<small>The trade site has no filter for this line</small>"}</span>
+      <input type="number" step="any" data-mi="${i}" data-mk="min" placeholder="min" value="${m.min ?? ""}" ${m.on ? "" : "disabled"} aria-label="Minimum">
+      <input type="number" step="any" data-mi="${i}" data-mk="max" placeholder="max" value="${m.max ?? ""}" ${m.on ? "" : "disabled"} aria-label="Maximum">
+    </div>`).join("") || `<div class="muted">No mod lines found for this unique; add a stat below.</div>`;
+}
+$("#modrows").addEventListener("input", e => {
+  const t = e.target, i = t.dataset.mi; if (i == null) return;
+  const m = modRows[+i];
+  if (t.dataset.mk === "on") { m.on = t.checked; if (m.on && (m.min === "" || m.min == null) && m.lo != null) m.min = fmtR(m.lo); renderMods(); }
+  else m[t.dataset.mk] = t.value;
+  updateAutoName();
+});
+async function loadMods(u, existing = []) {
+  $("#mods").hidden = false; modRows = []; renderMods();
+  const lines = await (await fetch(`api/unique_mods?name=${encodeURIComponent(u.name)}&type=${encodeURIComponent(u.type)}`)).json();
+  modRows = lines.map(m => ({...m, on: false, min: "", max: ""}));
+  for (const f of existing) {  // re-open an existing watch with its filters ticked
+    let m = modRows.find(r => r.stat === f.id);
+    if (!m) {
+      const [st] = await (await fetch(`api/stats?ids=${encodeURIComponent(f.id)}`)).json();
+      m = {text: st ? st.text : f.id, stat: f.id, lo: null, hi: null}; modRows.push(m);
+    }
+    Object.assign(m, {on: true, min: f.value?.min ?? "", max: f.value?.max ?? ""});
+  }
+  renderMods();
+}
+let statHits = [], statSel = 0;
+async function statSearch() {
+  const q = $("#statq").value.trim(), list = $("#statlist");
+  if (q.length < 2) { list.style.display = "none"; return; }
+  statHits = await (await fetch(`api/stats?q=${encodeURIComponent(q)}`)).json();
+  statSel = Math.min(statSel, Math.max(0, statHits.length - 1));
+  list.style.display = "block";
+  list.innerHTML = statHits.map((h, i) => `<div class="uqrow ${i === statSel ? "on" : ""}" data-si="${i}"><div class="nm"><b style="font:500 15px/1.3 var(--sans);color:var(--text)">${esc(h.text)}</b><span>${esc(h.type)}</span></div></div>`).join("")
+    || `<div class="empty">No stat matches “${esc(q)}”.</div>`;
+  list.querySelectorAll(".uqrow").forEach(r => r.onmousedown = e => { e.preventDefault(); addStat(statHits[+r.dataset.si]); });
+}
+function addStat(h) {
+  if (!h) return;
+  if (!modRows.some(m => m.stat === h.id)) modRows.push({text: h.text, stat: h.id, lo: null, hi: null, on: true, min: "", max: ""});
+  $("#statq").value = ""; $("#statlist").style.display = "none"; renderMods(); updateAutoName();
+}
+$("#statq").addEventListener("input", () => { statSel = 0; statSearch(); });
+$("#statq").addEventListener("keydown", e => {
+  if (e.key === "ArrowDown") { statSel = Math.min(statSel + 1, statHits.length - 1); statSearch(); e.preventDefault(); }
+  if (e.key === "ArrowUp") { statSel = Math.max(statSel - 1, 0); statSearch(); e.preventDefault(); }
+  if (e.key === "Enter") { e.preventDefault(); addStat(statHits[statSel]); }
+  if (e.key === "Escape") $("#statlist").style.display = "none";
+});
+$("#statq").addEventListener("blur", () => setTimeout(() => $("#statlist").style.display = "none", 150));
+
+function uniqueQuery() {
+  const filters = modRows.filter(m => m.on && m.stat).map(m => {
+    const value = {}; if (m.min !== "" && m.min != null) value.min = +m.min; if (m.max !== "" && m.max != null) value.max = +m.max;
+    return {id: m.stat, value, disabled: false};
+  });
+  const q = {name: picked.name, type: picked.type, stats: [{type: "and", filters}]};
+  if ($("#form").elements.nocorrupt.checked) q.filters = {misc_filters: {filters: {corrupted: {option: "false"}}}};
+  return q;
+}
+
+async function openForm(w, copy = false) {
+  editing = copy ? null : w; const f = $("#form"); f.reset(); delete f.elements.name.dataset.auto;
+  showPicked(null); $("#mods").hidden = true; modRows = []; $("#uq").value = ""; $("#uq").style.display = "";
+  $("#formtitle").textContent = copy ? `New watch from “${w.name}”` : w ? `Edit “${w.name}”` : "Add watch";
+  if (w) for (const k of ["url","name","below","near_pct","near_floor_pct","floor_drop_pct","every","status"]) if (w[k] != null) f.elements[k].value = w[k];
+  $("#decoded").style.display = "none";
+  $("#formcard").style.display = "";
+  const q = w?.query ? (typeof w.query === "string" ? JSON.parse(w.query) : w.query) : null;
+  setMode(w && w.url ? "url" : "unique");
+  await loadUniques();
+  if (q && q.name && q.type) {
+    showPicked(UQ.items.find(u => u.name === q.name && u.type === q.type) || {name: q.name, type: q.type, cat: "", value: null},
+               (q.stats || []).flatMap(g => g.filters || []).filter(x => !x.disabled));
+    f.elements.nocorrupt.checked = q.filters?.misc_filters?.filters?.corrupted?.option === "false";
+    f.elements.name.value = w.name; delete f.elements.name.dataset.auto;
+  }
+  if (copy) {  // a copy keeps the search and target but needs its own name; ticking lines renames it
+    f.elements.name.value = freeName(w.name); f.elements.name.dataset.auto = picked ? "1" : "";
+    if (!picked) delete f.elements.name.dataset.auto;
+  }
+  if (w?.url) decode(w.url);
+  (w ? f.elements.below : mode === "unique" ? $("#uq") : f.elements.url).focus();
+}
+async function decode(url) {
+  const box = $("#decoded"); if (!url) { box.style.display = "none"; return; }
+  const r = await fetch("/api/decode?url=" + encodeURIComponent(url)), j = await r.json();
+  box.style.display = "block"; box.classList.toggle("err", !r.ok);
+  if (!r.ok) { box.textContent = j.error; return; }
+  const q = j.query, f = $("#form");
+  const stats = (q.stats || []).flatMap(s => s.filters || []).length;
+  box.textContent = `league: ${j.league}\n` + [q.name && `name: ${q.name}`, q.type && `base: ${q.type}`, q.term && `term: ${q.term}`,
+    q.status && `status: ${q.status.option}`, stats && `${stats} stat filter(s)`, q.filters && `filters: ${Object.keys(q.filters).join(", ")}`,
+    j.ninja ? `poe.ninja: ≈${fmt(j.ninja.value)} ${j.unit} typical · ${j.ninja.listings} listed · ${j.ninja.days} days of history (shown on the chart)`
+            : (q.name ? "poe.ninja: no match (history starts from your own checks)" : "")].filter(Boolean).join("\n");
+  if (!f.elements.name.value) f.elements.name.value = q.name || q.type || q.term || "";
+}
+$("#form").elements.url.addEventListener("input", e => decode(e.target.value.trim()));
+$("#form").onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, w = editing ? strip(editing) : {};
+  if (mode === "unique") {
+    if (!picked) { alert("Pick a unique from the list first."); $("#uq").focus(); return; }
+    w.query = JSON.stringify(uniqueQuery()); delete w.url;
+  } else {
+    w.url = f.elements.url.value.trim(); delete w.query;
+  }
+  for (const k of ["name","status"]) { const v = f.elements[k].value.trim(); if (v) w[k] = v; else delete w[k]; }
+  for (const k of ["below","near_pct","near_floor_pct","floor_drop_pct","every"]) { const v = f.elements[k].value; if (v !== "") w[k] = +v; else delete w[k]; }
+  try { await post("/api/watch", {watch: w, old_name: editing?.name}); $("#formcard").style.display = "none"; toast("Saved"); refresh(); }
+  catch (err) { alert(err.message); }
+};
+</script>
+</body>
+</html>
