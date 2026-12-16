@@ -251,6 +251,27 @@ def _clean_mod(t):
     return re.sub(r"\[([^\]]+)\]", r"\1", t)
 
 
+def item_stats(item):
+    """What the trade tooltip shows: properties, requirements, granted skills and every mod line with its roll range."""
+    vals = lambda p: ", ".join(v[0] for v in p.get("values", []))
+    props = [{"name": _clean_mod(p["name"]), "value": vals(p)} for p in item.get("properties", []) if p.get("values")]
+    reqs = [f'{_clean_mod(p["name"])} {vals(p)}' for p in item.get("requirements", [])]
+    skills = [{"text": _clean_mod(v[0]), "stat": (g.get("hash") or "").removeprefix("stat.")}
+              for g in item.get("grantedSkills", []) for v in g.get("values", [])]
+    mods = []
+    for key, kind in (("enchantMods", "enchant"), ("implicitMods", "implicit"), ("runeMods", "rune"), ("fracturedMods", "fractured"),
+                      ("explicitMods", "explicit"), ("desecratedMods", "desecrated"), ("craftedMods", "crafted")):
+        for m in item.get(key) or []:
+            if isinstance(m, str):
+                mods.append({"kind": kind, "text": _clean_mod(m), "stat": None, "range": None})
+                continue
+            mags = [g for x in m.get("mods", []) for g in x.get("magnitudes", [])]
+            rng = ", ".join(f'{g["min"]}–{g["max"]}' for g in mags if g.get("min") != g.get("max")) or None
+            mods.append({"kind": kind, "text": _clean_mod(m.get("description", "")), "stat": (m.get("hash") or "").removeprefix("stat."), "range": rng})
+    return {"props": props, "reqs": reqs, "skills": skills, "mods": mods, "unid": not item.get("identified", True),
+            "class": next((_clean_mod(p["name"]) for p in item.get("properties", []) if not p.get("values")), None)}
+
+
 def unique_mods(league, name, base):
     """A unique's mod lines from poe.ninja, each matched to a trade stat id with its roll range."""
     lines = [l for l in NINJA.lines(league) if l.get("name") == name and l.get("baseType") == base]
@@ -438,7 +459,7 @@ def poll(w, cfg, rates, state, cache):
         view["listings"].append({"id": iid, "name": item_name(item), "price": fmt_price(p, v), "value": v, "raw": p,
                                  "account": lst["account"]["name"], "age": age(lst["indexed"]),
                                  "level": lvl, "new": old is None and not first,
-                                 "ilvl": item.get("ilvl"), "corrupted": item.get("corrupted", False)})
+                                 "ilvl": item.get("ilvl"), "corrupted": item.get("corrupted", False), "stats": item_stats(item)})
         if v is None:
             continue
         seen[iid] = v
