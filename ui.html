@@ -162,6 +162,7 @@
   .stats { margin-top: 7px; font-size: 14px; line-height: 1.45; }
   .stats .props { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--muted); }
   .stats .props b { color: var(--text); font-weight: 700; }
+  .stats .props b.q20 { color: #9fb0ff; }
   .stats ul { list-style: none; margin: 5px 0 0; padding: 0; }
   .stats li { color: #9fb0ff; white-space: pre-line; }
   .stats li.implicit, .stats li.enchant, .stats li.rune { color: #c3cbe0; }
@@ -396,7 +397,7 @@ function filterIds(w) {
 function statsBlock(st, ids) {
   // the listing's tooltip: properties, granted skills, then mod lines with roll ranges; your filtered lines are highlighted
   if (!st) return "";
-  const props = [...st.props.map(p => `<span>${esc(p.name)} <b>${esc(p.value)}</b></span>`), ...(st.reqs.length ? [`<span>Requires ${esc(st.reqs.join(", "))}</span>`] : [])];
+  const props = [...st.props.map(p => `<span>${esc(p.name)} <b>${esc(p.value)}</b>${p.max != null && String(p.max) !== String(p.value) ? `, <b class="q20">${esc(p.max)}</b> at 20% quality` : ""}</span>`), ...(st.reqs.length ? [`<span>Requires ${esc(st.reqs.join(", "))}</span>`] : [])];
   let prev = null;
   const lines = [...st.skills.map(k => ({kind: "skill", text: `Grants Skill: ${k.text}`, stat: k.stat, range: null})), ...st.mods].map(m => {
     const sep = prev && prev !== m.kind && (prev === "implicit" || prev === "skill" || prev === "enchant") ? " sep" : ""; prev = m.kind;

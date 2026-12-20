@@ -254,7 +254,10 @@ def _clean_mod(t):
 def item_stats(item):
     """What the trade tooltip shows: properties, requirements, granted skills and every mod line with its roll range."""
     vals = lambda p: ", ".join(v[0] for v in p.get("values", []))
-    props = [{"name": _clean_mod(p["name"]), "value": vals(p)} for p in item.get("properties", []) if p.get("values")]
+    # the trade site's own totals (`extended`) assume 20% quality: the "Energy Shield: 428" under a listing
+    ext, key = item.get("extended", {}), {"Energy Shield": "es", "Armour": "ar", "Evasion Rating": "ev"}
+    props = [{"name": _clean_mod(p["name"]), "value": vals(p), "max": ext.get(key.get(_clean_mod(p["name"])))}
+             for p in item.get("properties", []) if p.get("values")]
     reqs = [f'{_clean_mod(p["name"])} {vals(p)}' for p in item.get("requirements", [])]
     skills = [{"text": _clean_mod(v[0]), "stat": (g.get("hash") or "").removeprefix("stat.")}
               for g in item.get("grantedSkills", []) for v in g.get("values", [])]
