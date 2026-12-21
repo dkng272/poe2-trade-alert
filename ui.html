@@ -416,7 +416,7 @@ function detail(w, i, u) {
       <div class="it"><b>${esc(l.name)}</b>${l.new ? `<span class="chip new">New</span>` : ""}${l.corrupted ? `<span class="chip corr">Corrupted</span>` : ""}
         <span class="meta">${esc(l.account)}, listed ${esc(l.age)} ago${l.ilvl ? `, item level ${l.ilvl}` : ""}</span>${statsBlock(l.stats, ids)}</div>
       <div class="flag ${lv}">${FLAG[lv] || ""}</div>
-      ${v.link ? `<a class="btn" href="${esc(v.link)}" target="_blank">Open search</a>` : "<span></span>"}</div>`;
+      ${l.buy || v.link ? `<a class="btn" href="${esc(l.buy || v.link)}" target="_blank" title="Opens this seller's listing on the trade site, where you can click Travel to Hideout">Open listing</a>` : "<span></span>"}</div>`;
   }).join("");
   return `<div class="wi-detail">
     <div class="wi-actions">
@@ -466,7 +466,7 @@ function renderFeed() {
   $("#feed").innerHTML = items.map(a => `<div class="alert ${a.kind} ${a.seq > fresh && lastSeq != null ? "fresh" : ""}">
     <div class="t"><b>${esc(a.title)}</b><time class="num">${esc(a.ts.slice(11, 16))}</time></div>
     <div class="b">${esc(a.body)}</div>
-    ${a.link ? `<div class="a"><a class="btn" target="_blank" href="${esc(a.link)}">Open search</a></div>` : ""}
+    ${a.link ? `<div class="a"><a class="btn" target="_blank" href="${esc(a.link)}">${a.kind === "drop" ? "Open search" : "Open listing"}</a></div>` : ""}
   </div>`).join("");
 }
 

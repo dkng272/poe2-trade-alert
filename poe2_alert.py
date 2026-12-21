@@ -256,6 +256,7 @@ def item_stats(item):
     vals = lambda p: ", ".join(v[0] for v in p.get("values", []))
     # the trade site's own totals (`extended`) assume 20% quality: the "Energy Shield: 428" under a listing
     ext, key = item.get("extended", {}), {"Energy Shield": "es", "Armour": "ar", "Evasion Rating": "ev"}
+    ext = ext if isinstance(ext, dict) else {}  # gem listings send `extended` as a list
     props = [{"name": _clean_mod(p["name"]), "value": vals(p), "max": ext.get(key.get(_clean_mod(p["name"])))}
              for p in item.get("properties", []) if p.get("values")]
     reqs = [f'{_clean_mod(p["name"])} {vals(p)}' for p in item.get("requirements", [])]
@@ -306,6 +307,19 @@ def unique_mods(league, name, base):
 
 
 # ---------------------------------------------------------------- query helpers
+def encode_query(q):
+    """Inverse of parse_url: the trade site's search id is just the query JSON, gzipped and base64url-encoded."""
+    raw = json.dumps(q, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(gzip.compress(raw, mtime=0)).decode().rstrip("=")
+
+
+def listing_link(league, query, account):
+    """A trade link showing only this seller's matching items, so the listing is on top with its Travel to Hideout button."""
+    q = json.loads(json.dumps(query))
+    q.setdefault("filters", {}).setdefault("trade_filters", {}).setdefault("filters", {})["account"] = {"input": account}
+    return f"{SITE}/{urllib.parse.quote(league)}/{encode_query(q)}"
+
+
 def parse_url(url):
     """trade2 URL -> (league, query dict). The search id is gzip+base64 of the query JSON."""
     parts = urllib.parse.urlparse(url.strip()).path.strip("/").split("/")
@@ -459,7 +473,8 @@ def poll(w, cfg, rates, state, cache):
     for iid, v, p, item, lst in rows:
         old = seen.get(iid)
         lvl = level(w, v, prev_floor)
-        view["listings"].append({"id": iid, "name": item_name(item), "price": fmt_price(p, v), "value": v, "raw": p,
+        buy = listing_link(league, w["query"], lst["account"]["name"])
+        view["listings"].append({"id": iid, "name": item_name(item), "price": fmt_price(p, v), "value": v, "raw": p, "buy": buy,
                                  "account": lst["account"]["name"], "age": age(lst["indexed"]),
                                  "level": lvl, "new": old is None and not first,
                                  "ilvl": item.get("ilvl"), "corrupted": item.get("corrupted", False), "stats": item_stats(item)})
@@ -472,16 +487,16 @@ def poll(w, cfg, rates, state, cache):
             continue
         line = (f"{item_name(item)} for {fmt_price(p, v)}, {lst['account']['name']}, listed {age(lst['indexed'])} ago"
                 + ("" if old is None else f", cut from {num(old)} {unit()}"))
-        hits.append((lvl, v, line))
+        hits.append((lvl, v, line, buy))
 
     if hits:  # one notification per poll: cheapest hit + count
         hits.sort(key=lambda h: h[1])
-        for lvl, _, line in hits[1:]:
+        for lvl, _, line, _ in hits[1:]:
             log(f"   {lvl:<12} {line}")
-        lvl, _, line = hits[0]
+        lvl, _, line, buy = hits[0]
         more = f" (and {len(hits) - 1} more)" if len(hits) > 1 else ""
         label = {"BELOW TARGET": "under target", "NEAR TARGET": "near target", "AT FLOOR": "at the floor"}[lvl]
-        notify(cfg, f"{w['name']} {label}{more}", line, link, w["name"],
+        notify(cfg, f"{w['name']} {label}{more}", line, buy, w["name"],
                "buy" if lvl == "BELOW TARGET" else "near")
 
     if drop_pct and prev_floor and floor and floor <= prev_floor * (1 - drop_pct / 100):
